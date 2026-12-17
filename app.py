@@ -69,7 +69,11 @@ else:
         sequence = scaled[-prep["lookback"]:].reshape(
             1, prep["lookback"], len(prep["features"])
         )
-        forecast_scaled = model.predict(sequence, verbose=0).reshape(-1, 1)
+        prediction = model.predict(sequence, verbose=0)
+        if isinstance(prediction, dict):
+            forecast_scaled = prediction["five_day_forecast"].reshape(-1, 1)
+        else:
+            forecast_scaled = prediction.reshape(-1, 1)
         forecast_values = prep["y_scaler"].inverse_transform(
             forecast_scaled
         ).reshape(-1)
@@ -121,6 +125,9 @@ if Path(METRICS_PATH).exists():
     st.dataframe(baseline_df, use_container_width=True)
     st.metric("Day-1 directional accuracy",
               f"{metrics.get('directional_accuracy_percent_day_1', float('nan')):.2f}%")
+    if "direction_head_accuracy_percent_day_1" in metrics:
+        st.metric("Day-1 direction-head accuracy",
+                  f"{metrics['direction_head_accuracy_percent_day_1']:.2f}%")
 else:
     st.info("Evaluation metrics will appear here after training.")
 

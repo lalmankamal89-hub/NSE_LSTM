@@ -55,6 +55,22 @@ def main(refresh_data=False):
     if min(len(X_train), len(X_val), len(X_test)) == 0:
         raise RuntimeError("Not enough data for train/validation/test splits.")
 
+    def direction_labels(sequence_target_ends):
+        labels = np.empty((len(sequence_target_ends), FORECAST_DAYS), dtype="float32")
+        close_values = df["Close"].values
+        for row, target_end in enumerate(sequence_target_ends):
+            for horizon in range(FORECAST_DAYS):
+                target_index = target_end - FORECAST_DAYS + 1 + horizon
+                labels[row, horizon] = float(
+                    close_values[target_index] > close_values[target_index - 1]
+                )
+        return labels
+
+    y_direction = direction_labels(target_end)
+    y_direction_train = y_direction[train_mask]
+    y_direction_val = y_direction[val_mask]
+    y_direction_test = y_direction[test_mask]
+
     model = build_model(LOOKBACK, len(feature_cols), FORECAST_DAYS, LEARNING_RATE)
     callbacks = [
         tf.keras.callbacks.EarlyStopping(
@@ -66,13 +82,25 @@ def main(refresh_data=False):
     ]
 
     history = model.fit(
-        X_train, y_train,
-        validation_data=(X_val, y_val),
+        X_train,
+        {
+            "five_day_forecast": y_train,
+            "direction_probability": y_direction_train
+        },
+        validation_data=(
+            X_val,
+            {
+                "five_day_forecast": y_val,
+                "direction_probability": y_direction_val
+            }
+        ),
         epochs=EPOCHS, batch_size=BATCH_SIZE,
         shuffle=False, callbacks=callbacks, verbose=1
     )
 
-    pred_scaled = model.predict(X_test, verbose=0)
+    predictions = model.predict(X_test, verbose=0)
+    pred_scaled = predictions["five_day_forecast"]
+    direction_probability = predictions["direction_probability"]
     actual = y_scaler.inverse_transform(y_test.reshape(-1, 1)).reshape(y_test.shape)
     predicted = y_scaler.inverse_transform(
         pred_scaled.reshape(-1, 1)
@@ -91,6 +119,21 @@ def main(refresh_data=False):
     direction = first_horizon_direction_accuracy(
         actual[:, 0], predicted[:, 0], prior_close
     )
+    direction_head_accuracy = float(
+        np.mean(
+            (direction_probability[:, 0] >= 0.5)
+            == y_direction_test[:, 0]
+        ) * 100
+    )
+    direction_head_accuracy_by_horizon = {
+        f"day_{h+1}": float(
+            np.mean(
+                (direction_probability[:, h] >= 0.5)
+                == y_direction_test[:, h]
+            ) * 100
+        )
+        for h in range(FORECAST_DAYS)
+    }
 
     # Naive baseline: every future day equals the last observed close
     naive = []
@@ -123,6 +166,8 @@ def main(refresh_data=False):
         "validation_sequences": int(len(X_val)),
         "test_sequences": int(len(X_test)),
         "directional_accuracy_percent_day_1": direction,
+        "direction_head_accuracy_percent_day_1": direction_head_accuracy,
+        "direction_head_accuracy_by_horizon": direction_head_accuracy_by_horizon,
         "model_by_horizon": horizon_metrics,
         "naive_baseline_by_horizon": baseline_metrics
     }

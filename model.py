@@ -22,12 +22,33 @@ def build_model(lookback, n_features, forecast_days, learning_rate=0.001):
     x = GlobalAveragePooling1D()(x)
     x = Dense(32, activation="relu")(x)
     x = Dropout(0.20)(x)
-    outputs = Dense(forecast_days, name="five_day_forecast")(x)
+    price_output = Dense(
+        forecast_days, name="five_day_forecast"
+    )(x)
+    direction_output = Dense(
+        forecast_days, activation="sigmoid", name="direction_probability"
+    )(x)
 
-    model = Model(inputs, outputs)
+    model = Model(
+        inputs,
+        {
+            "five_day_forecast": price_output,
+            "direction_probability": direction_output
+        }
+    )
     model.compile(
         optimizer=tf.keras.optimizers.Adam(learning_rate=learning_rate),
-        loss="mse",
-        metrics=["mae"]
+        loss={
+            "five_day_forecast": "mse",
+            "direction_probability": "binary_crossentropy"
+        },
+        loss_weights={
+            "five_day_forecast": 1.0,
+            "direction_probability": 0.35
+        },
+        metrics={
+            "five_day_forecast": ["mae"],
+            "direction_probability": ["accuracy"]
+        }
     )
     return model
